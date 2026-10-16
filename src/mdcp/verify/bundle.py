@@ -233,7 +233,7 @@ def verify_bundle(root: Path, online: bool = False) -> VerificationResult:
             source_evidence_class=source_evidence_class,
             checks=tuple(checks),
         )
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, RecursionError):
         return VerificationResult(
             verdict=GateVerdict.FAIL,
             source_evidence_class=source_evidence_class,
