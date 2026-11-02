@@ -6,6 +6,11 @@ from pathlib import Path
 
 from mdcp.delivery.contracts import Manifest
 
+ALLOWED_ARTIFACT_SHA256 = {
+    "stable": "44ce1b241b037afbfdf4c360d6fc5bd0a5712fd6d545cf7096e23d7a06addfdf",
+    "candidate": "3099b354885967e920378a04d24c1292bc2329bcff40aef57b986bc69799909d",
+}
+
 
 def digest(value: object) -> str:
     return hashlib.sha256(
@@ -39,11 +44,14 @@ def source_identity(root: Path) -> str:
 def build_manifest(root: Path, role: str) -> dict:
     root = root.resolve()
     content = artifact_path(root, role).read_bytes()
+    artifact_sha256 = hashlib.sha256(content).hexdigest()
+    if artifact_sha256 != ALLOWED_ARTIFACT_SHA256[role]:
+        raise ValueError("manifest requires allowlisted role-specific artifact bytes")
     body = {
         "schema_version": "mdcp.delivery-manifest.v1",
         "evidence_class": "synthetic_test",
         "role": role,
-        "artifact_sha256": hashlib.sha256(content).hexdigest(),
+        "artifact_sha256": artifact_sha256,
         "request_schema_sha256": hashlib.sha256(
             (root / "schemas/v1/bike-request.schema.json").read_bytes()
         ).hexdigest(),

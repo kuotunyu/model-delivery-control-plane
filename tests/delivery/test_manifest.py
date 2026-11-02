@@ -53,3 +53,23 @@ def test_manifest_detects_actual_file_tampering(tmp_path, relative):
     path.write_bytes(path.read_bytes() + b"\nchanged")
     with pytest.raises(ValueError):
         validate_manifest(tmp_path, manifest)
+
+
+@pytest.mark.parametrize("replacement", ["not_onnx", "opposite_role"])
+@pytest.mark.parametrize("role", ["stable", "candidate"])
+def test_recomputed_manifest_cannot_authorize_changed_or_cross_role_artifact(
+    tmp_path, role, replacement
+):
+    from shutil import copy2
+
+    from mdcp.delivery.manifest import build_manifest
+
+    for name in ("src", "schemas", "tests/fixtures/artifacts"):
+        copytree(ROOT / name, tmp_path / name)
+    copy2(ROOT / "uv.lock", tmp_path / "uv.lock")
+    target = tmp_path / "tests/fixtures/artifacts" / role / "model.onnx"
+    other_role = "stable" if role == "candidate" else "candidate"
+    content = (ROOT / "tests/fixtures/artifacts" / other_role / "model.onnx").read_bytes()
+    target.write_bytes(b"not ONNX" if replacement == "not_onnx" else content)
+    with pytest.raises(ValueError, match="allowlisted.*artifact"):
+        build_manifest(tmp_path, role)
