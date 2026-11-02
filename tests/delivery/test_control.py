@@ -2,6 +2,7 @@ import os
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -177,9 +178,14 @@ def test_shadow_drop_prevents_pass(lab):
 
 
 @pytest.mark.parametrize("current_revision", [True, False])
-def test_only_current_window_rejections_block_pass(lab, current_revision):
+def test_only_current_window_rejections_block_pass(lab, observation_clock, current_revision):
     client = lab
     event = observe(client)
+    # Setup may exceed the full window in wall time under host/DB contention.
+    # The test controls the observation clock rather than racing the evaluator.
+    time.sleep(1.3)
+    client.app.state.store.tick()
+    assert client.get("/v1/state").json()["phase"] == "SHADOW"
     assert (
         client.post(
             "/v1/outcomes",
@@ -193,11 +199,35 @@ def test_only_current_window_rejections_block_pass(lab, current_revision):
     else:
         rejected["revision"] -= 1
     assert client.post("/v1/admissions", json=rejected).status_code == 409
-    time.sleep(1.3)
+    before_deadline = client.get("/v1/state").json()
+    assert before_deadline["phase"] == "SHADOW"
+    assert before_deadline["revision"] == event["revision"]
+    observation_clock.advance(1.3)
     result = command(client, "evaluate").json()
     assert result["evidence"]["rejected"] == int(current_revision)
     assert result["phase"] == ("PAUSED" if current_revision else "SHADOW")
     assert result["evidence"]["verdict"] == ("UNKNOWN" if current_revision else "PASS")
+    assert result["revision"] == event["revision"] + int(current_revision)
+
+
+@pytest.fixture
+def observation_clock(monkeypatch):
+    import mdcp.delivery.store as store_module
+
+    class Clock:
+        current = datetime.now(UTC)
+        fromisoformat = staticmethod(datetime.fromisoformat)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.current.astimezone(tz)
+
+        @classmethod
+        def advance(cls, seconds):
+            cls.current += timedelta(seconds=seconds)
+
+    monkeypatch.setattr(store_module, "datetime", Clock)
+    return Clock
 
 
 def test_late_failure_after_pause_still_rolls_back_same_observation(lab):
