@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import ipaddress
+import logging
 import os
 import time
 import uuid
@@ -18,6 +19,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from mdcp.contracts.workload import BikeRequest, ReleaseId, RequestId
 from mdcp.delivery.contracts import Manifest
 from mdcp.delivery.manifest import digest
+
+logger = logging.getLogger(__name__)
 
 
 class BackendResponse(BaseModel):
@@ -72,6 +75,7 @@ def create_app(control_url: str, stable_url: str, candidate_url: str, token: str
     tasks: set[asyncio.Task] = set()
     shadow_limit = 4
     closing = False
+    debug_http = os.environ.get('MDCP_DELIVERY_HTTP_DEBUG') == '1'
 
     @asynccontextmanager
     async def lifespan(application):
@@ -92,6 +96,7 @@ def create_app(control_url: str, stable_url: str, candidate_url: str, token: str
         lease = None
 
     async def exchange(path, payload=None):
+        started = time.monotonic()
         try:
             if payload is None:
                 operation = application.state.http.get(control_url + path)
@@ -99,8 +104,14 @@ def create_app(control_url: str, stable_url: str, candidate_url: str, token: str
                 operation = application.state.http.post(control_url + path, json=payload)
             response = await asyncio.wait_for(operation, timeout=1.0)
             response.raise_for_status()
-            return response.json()
+            result = response.json()
+            if debug_http:
+                logger.debug('control_exchange_success path=%s elapsed_ms=%.3f',
+                             path, (time.monotonic() - started) * 1000)
+            return result
         except (httpx.HTTPError, ValueError, TimeoutError) as exc:
+            logger.warning('control_exchange_failure path=%s elapsed_ms=%.3f exception=%s',
+                           path, (time.monotonic() - started) * 1000, type(exc).__name__)
             invalidate()
             raise HTTPException(503, 'control or durable telemetry unavailable') from exc
 

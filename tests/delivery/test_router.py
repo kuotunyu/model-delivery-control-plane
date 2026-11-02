@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import json
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -283,3 +284,35 @@ def test_control_exchange_enforces_total_budget_before_dispatch(monkeypatch):
         assert client.post('/v1/predict', json=PAYLOAD).status_code == 503
         assert network.received == []
         assert network.outcomes == []  # No confirmed admission ack; pending remains durable.
+
+
+def test_control_failure_log_is_safe_and_names_timing_layer(monkeypatch, caplog):
+    network = Network()
+    network.refuse = True
+    with caplog.at_level(logging.WARNING, logger='mdcp.delivery.router'):
+        with router_client(monkeypatch, network) as client:
+            assert client.post('/v1/predict', json=PAYLOAD).status_code == 503
+    records = [record for record in caplog.records
+               if record.name == 'mdcp.delivery.router']
+    assert len(records) == 1
+    assert records[0].getMessage().startswith('control_exchange_failure path=/v1/admissions ')
+    assert 'elapsed_ms=' in records[0].getMessage()
+    assert 'exception=HTTPStatusError' in records[0].getMessage()
+    assert all(secret not in records[0].getMessage()
+               for secret in ('secret', PAYLOAD['request_id'], '127.0.0.1', 'http://'))
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_control_success_debug_logging_is_explicit_opt_in(monkeypatch, caplog, enabled):
+    if enabled:
+        monkeypatch.setenv('MDCP_DELIVERY_HTTP_DEBUG', '1')
+    else:
+        monkeypatch.delenv('MDCP_DELIVERY_HTTP_DEBUG', raising=False)
+    with caplog.at_level(logging.DEBUG, logger='mdcp.delivery.router'):
+        with router_client(monkeypatch, Network()) as client:
+            assert client.post('/v1/predict', json=PAYLOAD).status_code == 200
+    records = [record for record in caplog.records
+               if record.name == 'mdcp.delivery.router']
+    assert len(records) == (4 if enabled else 0)
+    assert all('control_exchange_success path=/v1/' in record.getMessage()
+               and 'elapsed_ms=' in record.getMessage() for record in records)
