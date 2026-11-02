@@ -94,12 +94,13 @@ def create_app(control_url: str, stable_url: str, candidate_url: str, token: str
     async def exchange(path, payload=None):
         try:
             if payload is None:
-                response = await application.state.http.get(control_url + path)
+                operation = application.state.http.get(control_url + path)
             else:
-                response = await application.state.http.post(control_url + path, json=payload)
+                operation = application.state.http.post(control_url + path, json=payload)
+            response = await asyncio.wait_for(operation, timeout=1.0)
             response.raise_for_status()
             return response.json()
-        except (httpx.HTTPError, ValueError) as exc:
+        except (httpx.HTTPError, ValueError, TimeoutError) as exc:
             invalidate()
             raise HTTPException(503, 'control or durable telemetry unavailable') from exc
 
@@ -116,7 +117,8 @@ def create_app(control_url: str, stable_url: str, candidate_url: str, token: str
     async def route():
         nonlocal lease, deadline
         async with lock:
-            if lease is not None and time.monotonic() < deadline:
+            # Reserve the complete admission exchange budget plus scheduling margin.
+            if lease is not None and deadline - time.monotonic() > 1.05:
                 return lease
             started = time.monotonic()
             try:
@@ -141,8 +143,8 @@ def create_app(control_url: str, stable_url: str, candidate_url: str, token: str
                 if (value.shadow or value.candidate_percent) and value.candidate is None:
                     raise ValueError('missing candidate')
                 expires = started + min(2.0, value.lease_seconds)
-                if time.monotonic() >= expires:
-                    raise ValueError('lease expired during fetch')
+                if expires - time.monotonic() <= 1.05:
+                    raise ValueError('lease has insufficient admission budget after fetch')
                 deadline = expires
                 lease = (value, mapping, expires)
                 return lease

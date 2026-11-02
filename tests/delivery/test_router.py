@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -47,6 +48,7 @@ class Network:
         self.malformed_value = None
         self.event_kinds = {}
         self.route_fetches = 0
+        self.on_admission = None
 
     async def handle(self, request):
         assert request.headers['X-MDCP-Token'] == 'secret'
@@ -72,6 +74,8 @@ class Network:
                 self.admissions.append(payload)
                 self.event_kinds[payload['event_id']] = payload['kind']
                 await asyncio.sleep(self.admission_delay)
+                if self.on_admission:
+                    self.on_admission()
                 if self.malformed_path == path and payload['kind'] == self.malformed_kind:
                     return httpx.Response(200, content=json.dumps(self.malformed_value))
                 return httpx.Response(409 if self.refuse else 200,
@@ -208,8 +212,12 @@ def test_inconsistent_route_and_registry_snapshot_fail_closed(monkeypatch):
 
 
 def test_lease_expiry_after_admission_is_not_transport_failure(monkeypatch):
+    import mdcp.delivery.router as router
+
+    now = [100.0]
+    monkeypatch.setattr(router, 'time', SimpleNamespace(monotonic=lambda: now[0]))
     network = Network()
-    network.admission_delay = 2.05
+    network.on_admission = lambda: now.__setitem__(0, now[0] + 2.05)
     with router_client(monkeypatch, network) as client:
         assert client.post('/v1/predict', json=PAYLOAD).status_code == 503
         assert network.received == []
@@ -250,3 +258,28 @@ def test_malformed_durable_ack_fails_closed_without_unhandled_task(
             assert not any(role == ('candidate' if kind == 'shadow' else 'stable')
                            for role, _ in network.received)
     assert unhandled == []
+
+
+def test_near_expiry_lease_refreshes_before_legitimate_admission_latency(monkeypatch):
+    import mdcp.delivery.router as router
+
+    now = [100.0]
+    monkeypatch.setattr(router, 'time', SimpleNamespace(monotonic=lambda: now[0]))
+    network = Network()
+    with router_client(monkeypatch, network) as client:
+        assert client.post('/v1/predict', json=PAYLOAD).status_code == 200
+        now[0] = 101.9
+        network.on_admission = lambda: now.__setitem__(0, now[0] + 0.2)
+        assert client.post('/v1/predict', json=PAYLOAD).status_code == 200
+        assert network.route_fetches == 2
+        assert len(network.received) == 2
+        assert [outcome['outcome'] for outcome in network.outcomes] == ['success', 'success']
+
+
+def test_control_exchange_enforces_total_budget_before_dispatch(monkeypatch):
+    network = Network()
+    network.admission_delay = 1.1
+    with router_client(monkeypatch, network) as client:
+        assert client.post('/v1/predict', json=PAYLOAD).status_code == 503
+        assert network.received == []
+        assert network.outcomes == []  # No confirmed admission ack; pending remains durable.
