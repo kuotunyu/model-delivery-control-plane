@@ -101,7 +101,7 @@ class Store:
     def save(conn, state):
         conn.execute("UPDATE deployment SET body=%s WHERE id=1", (Jsonb(state),))
 
-    def transition(self, conn, state, phase, action):
+    def transition(self, conn, state, phase, action, gate=None):
         state["phase"] = phase
         state["revision"] += 1
         self.audit(
@@ -111,6 +111,7 @@ class Store:
                 "revision": state["revision"],
                 "phase": phase,
                 "observation_id": state["observation_id"],
+                **({"gate": gate} if gate is not None else {}),
             },
         )
         self.save(conn, state)
@@ -224,28 +225,30 @@ class Store:
                     state["evidence"] = {"verdict": "UNKNOWN"}
                     self.transition(conn, state, "SUBMITTED", action)
                 elif action in {"shadow", "canary"}:
+                    gate = None
                     if action == "shadow":
                         if state["phase"] != "SUBMITTED":
                             raise Conflict("shadow requires submitted candidate")
                     else:
                         if state["phase"] != "SHADOW":
                             raise Conflict("canary requires shadow")
-                        evidence = self.evidence(conn, state)
-                        if evidence["verdict"] != "PASS":
+                        gate = self.evidence(conn, state)
+                        if gate["verdict"] != "PASS":
                             raise Conflict("shadow window has not passed")
                     state["observation_id"] = uuid4().hex
                     state["started_at"] = datetime.now(UTC).isoformat()
                     state["evidence"] = {"verdict": "UNKNOWN"}
-                    self.transition(conn, state, action.upper(), action)
+                    self.transition(conn, state, action.upper(), action, gate=gate)
                 elif action == "promote":
-                    if (
-                        state["phase"] != "CANARY"
-                        or self.evidence(conn, state)["verdict"] != "PASS"
-                    ):
+                    if state["phase"] != "CANARY":
                         raise Conflict("complete passing canary window required")
+                    gate = self.evidence(conn, state)
+                    if gate["verdict"] != "PASS":
+                        raise Conflict("complete passing canary window required")
+                    state["evidence"] = gate
                     state["rollback_target"] = state["stable"]
                     state["stable"], state["candidate"] = state["candidate"], None
-                    self.transition(conn, state, "PRODUCTION", action)
+                    self.transition(conn, state, "PRODUCTION", action, gate=gate)
                 elif action == "rollback":
                     if state["rollback_target"]:
                         state["candidate"] = state["stable"]

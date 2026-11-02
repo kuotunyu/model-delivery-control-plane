@@ -272,3 +272,70 @@ def test_restart_revalidates_registered_artifact_bytes(lab, tmp_path):
     artifact.write_bytes(b"wrong artifact")
     with pytest.raises(ValueError, match="manifest"):
         create_app(os.environ["MDCP_DELIVERY_TEST_DSN"], "secret", tmp_path, 1.2, 1)
+
+
+@pytest.fixture
+def lab_without_evaluator(monkeypatch):
+    dsn = os.getenv("MDCP_DELIVERY_TEST_DSN")
+    if not dsn:
+        pytest.skip("MDCP_DELIVERY_TEST_DSN required: real PostgreSQL integration")
+    from mdcp.delivery.control import create_app
+
+    monkeypatch.setenv("MDCP_DELIVERY_SCHEMA", "test_" + uuid.uuid4().hex)
+    app = create_app(dsn, "secret", ROOT, window_seconds=1.2, min_samples=1)
+    # No lifespan context: exercise promotion independently of periodic evaluator timing.
+    client = TestClient(app, headers={"X-MDCP-Token": "secret"})
+    yield client
+    client.close()
+
+
+def complete_without_evaluation(client, event):
+    assert (
+        client.post(
+            "/v1/outcomes",
+            json={"event_id": event["event_id"], "outcome": "success", "latency_ms": 1},
+        ).status_code
+        == 200
+    )
+    assert client.get("/v1/state").json()["evidence"]["verdict"] == "UNKNOWN"
+    time.sleep(1.3)
+
+
+def test_canary_audit_preserves_shadow_gate_snapshot(lab_without_evaluator):
+    client = lab_without_evaluator
+    event = observe(client)
+    complete_without_evaluation(client, event)
+    result = command(client, "canary")
+    assert result.status_code == 200
+    assert result.json()["evidence"]["verdict"] == "UNKNOWN"
+    with client.app.state.store.connection() as conn:
+        gate = conn.execute("SELECT detail FROM audit WHERE action='canary'").fetchone()["detail"][
+            "gate"
+        ]
+    assert gate["verdict"] == "PASS"
+    assert gate["successes"] == 1
+    assert gate["window_complete"] is True
+    assert gate["observation_id"] != result.json()["observation_id"]
+
+
+def test_promote_persists_fresh_pass_without_background_evaluator(lab_without_evaluator):
+    client = lab_without_evaluator
+    event = observe(client)
+    complete_without_evaluation(client, event)
+    canary = command(client, "canary").json()
+    event.update(event_id=uuid.uuid4().hex, revision=canary["revision"], kind="candidate")
+    assert client.post("/v1/admissions", json=event).status_code == 200
+    complete_without_evaluation(client, event)
+    payload = {
+        "key": "promote-without-tick",
+        "expected_revision": canary["revision"],
+        "action": "promote",
+    }
+    response = client.post("/v1/commands", json=payload)
+    assert response.status_code == 200
+    promoted = response.json()
+    assert promoted["phase"] == "PRODUCTION"
+    assert promoted["evidence"]["verdict"] == "PASS"
+    assert client.get("/v1/state").json()["evidence"] == promoted["evidence"]
+    assert command(client, "rollback").status_code == 200
+    assert client.post("/v1/commands", json=payload).json() == promoted
