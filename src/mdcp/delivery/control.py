@@ -2,9 +2,11 @@
 
 import asyncio
 import hmac
+import logging
 import os
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
+from time import perf_counter
 
 import psycopg
 from fastapi import Depends, FastAPI, Header, HTTPException
@@ -54,6 +56,38 @@ def create_app(
 
     app = FastAPI(lifespan=lifespan)
     app.state.store = store
+
+    @app.middleware("http")
+    async def request_timing(request, call_next):
+        started = perf_counter()
+        status = 500
+        error = "none"
+        try:
+            response = await call_next(request)
+            status = response.status_code
+            return response
+        except BaseException as exc:
+            error = type(exc).__name__
+            raise
+        finally:
+            if os.getenv("MDCP_DELIVERY_DIAGNOSTICS") == "1":
+                path = request.url.path
+                if path not in {
+                    "/health/ready",
+                    "/v1/state",
+                    "/v1/route",
+                    "/v1/commands",
+                    "/v1/admissions",
+                    "/v1/outcomes",
+                }:
+                    path = "<unmatched>"
+                logging.getLogger("uvicorn.error").info(
+                    "delivery_control path=%s status=%s total_ms=%.3f error=%s",
+                    path,
+                    status,
+                    (perf_counter() - started) * 1000,
+                    error,
+                )
 
     def authorize(x_mdcp_token: str = Header(default="")):
         if not hmac.compare_digest(x_mdcp_token, token):

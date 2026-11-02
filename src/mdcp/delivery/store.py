@@ -4,8 +4,11 @@ Only local SQL executes under the lock; artifact validation happens in control.
 Observation IDs, rather than mutable route revisions, bind terminal evidence.
 """
 
+import logging
+import os
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from time import perf_counter
 from uuid import uuid4
 
 import psycopg
@@ -14,6 +17,8 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from mdcp.delivery.manifest import digest
+
+LOGGER = logging.getLogger("uvicorn.error")
 
 
 class Conflict(ValueError):
@@ -34,7 +39,7 @@ class Store:
             "canary_percent": 10,
         }
         self.source = stable["source_sha256"]
-        with self.connection() as conn:
+        with self.connection("initialize") as conn:
             conn.execute(sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(sql.Identifier(schema)))
             conn.execute(sql.SQL("SET LOCAL search_path TO {}").format(sql.Identifier(schema)))
             conn.execute("""CREATE TABLE IF NOT EXISTS deployment (
@@ -79,15 +84,43 @@ class Store:
                 self.transition(conn, state, "PAUSED", "restart_pause")
 
     @contextmanager
-    def connection(self):
-        with psycopg.connect(
-            self.dsn,
-            connect_timeout=3,
-            row_factory=dict_row,
-            options="-c statement_timeout=5000 -c lock_timeout=3000",
-        ) as conn:
-            conn.execute(sql.SQL("SET LOCAL search_path TO {}").format(sql.Identifier(self.schema)))
-            yield conn
+    def connection(self, operation="internal"):
+        started = perf_counter()
+        connected = setup = queried = started
+        error = "none"
+        try:
+            with psycopg.connect(
+                self.dsn,
+                connect_timeout=3,
+                row_factory=dict_row,
+                options="-c statement_timeout=5000 -c lock_timeout=3000",
+            ) as conn:
+                connected = perf_counter()
+                conn.execute(
+                    sql.SQL("SET LOCAL search_path TO {}").format(sql.Identifier(self.schema))
+                )
+                setup = perf_counter()
+                try:
+                    yield conn
+                finally:
+                    queried = perf_counter()
+        except BaseException as exc:
+            error = type(exc).__name__
+            raise
+        finally:
+            ended = perf_counter()
+            if os.getenv("MDCP_DELIVERY_DIAGNOSTICS") == "1":
+                LOGGER.info(
+                    "delivery_db operation=%s connect_ms=%.3f setup_ms=%.3f query_ms=%.3f "
+                    "commit_close_ms=%.3f total_ms=%.3f error=%s",
+                    operation,
+                    (connected - started) * 1000 if connected != started else -1,
+                    (setup - connected) * 1000 if setup != started else -1,
+                    (queried - setup) * 1000 if queried != started else -1,
+                    (ended - queried) * 1000 if queried != started else -1,
+                    (ended - started) * 1000,
+                    error,
+                )
 
     @staticmethod
     def lock(conn):
@@ -117,7 +150,7 @@ class Store:
         self.save(conn, state)
 
     def state(self):
-        with self.connection() as conn:
+        with self.connection("state") as conn:
             return conn.execute("SELECT body FROM deployment WHERE id=1").fetchone()["body"]
 
     def evidence(self, conn, state):
@@ -186,14 +219,14 @@ class Store:
             self.save(conn, state)
 
     def tick(self):
-        with self.connection() as conn:
+        with self.connection("tick") as conn:
             state = self.lock(conn)
             self.evaluate(conn, state)
 
     def command(self, payload, invalid=None):
         body = payload.model_dump(mode="json")
         body_digest = digest(body)
-        with self.connection() as conn:
+        with self.connection("command") as conn:
             state = self.lock(conn)
             existing = conn.execute(
                 "SELECT * FROM commands WHERE key=%s", (payload.key,)
@@ -268,7 +301,7 @@ class Store:
         body = payload.model_dump(mode="json")
         body_digest = digest(body)
         # Rejections must commit evidence, so return a result instead of raising in transaction.
-        with self.connection() as conn:
+        with self.connection("admission") as conn:
             state = self.lock(conn)
             existing = conn.execute(
                 "SELECT digest FROM admissions WHERE event_id=%s", (payload.event_id,)
@@ -312,7 +345,7 @@ class Store:
 
     def outcome(self, payload):
         body = payload.model_dump(mode="json")
-        with self.connection() as conn:
+        with self.connection("outcome") as conn:
             state = self.lock(conn)
             event = conn.execute(
                 "SELECT * FROM admissions WHERE event_id=%s", (payload.event_id,)
