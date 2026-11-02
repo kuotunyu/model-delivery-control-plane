@@ -27,6 +27,17 @@ class BackendResponse(BaseModel):
     prediction: Annotated[float, Field(ge=0, allow_inf_nan=False)]
 
 
+class AdmissionAcknowledgement(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    event_id: str
+
+
+class OutcomeAcknowledgement(BaseModel):
+    # Control additionally returns its current state; only the event binding is consumed here.
+    model_config = ConfigDict(extra='allow', strict=True)
+    event_id: str
+
+
 class Route(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
     revision: Annotated[int, Field(gt=0)]
@@ -92,6 +103,16 @@ def create_app(control_url: str, stable_url: str, candidate_url: str, token: str
             invalidate()
             raise HTTPException(503, 'control or durable telemetry unavailable') from exc
 
+    async def acknowledge(path, payload, schema):
+        result = await exchange(path, payload)
+        try:
+            acknowledgement = schema.model_validate(result)
+            if acknowledgement.event_id != payload['event_id']:
+                raise ValueError('durable acknowledgement identity mismatch')
+        except ValueError as exc:
+            invalidate()
+            raise HTTPException(503, 'durable acknowledgement invalid') from exc
+
     async def route():
         nonlocal lease, deadline
         async with lock:
@@ -134,12 +155,10 @@ def create_app(control_url: str, stable_url: str, candidate_url: str, token: str
             invalidate()
             raise HTTPException(503, 'routing lease expired')
         event_id = str(uuid.uuid4())
-        result = await exchange('/v1/admissions', {
+        await acknowledge('/v1/admissions', {
             'event_id': event_id, 'request_id': request.request_id,
-            'revision': current.revision, 'release_id': release_id, 'kind': kind})
-        if result.get('event_id') != event_id:
-            invalidate()
-            raise HTTPException(503, 'admission identity mismatch')
+            'revision': current.revision, 'release_id': release_id, 'kind': kind},
+            AdmissionAcknowledgement)
         return event_id
 
     async def dispatch(request, current, mapping, expires, release_id, kind):
@@ -170,8 +189,9 @@ def create_app(control_url: str, stable_url: str, candidate_url: str, token: str
                 outcome = 'timeout'
             except httpx.HTTPError:
                 outcome = 'transport_error'
-        await exchange('/v1/outcomes', {'event_id': event_id, 'outcome': outcome,
-                                        'latency_ms': (time.monotonic() - started) * 1000})
+        await acknowledge('/v1/outcomes', {'event_id': event_id, 'outcome': outcome,
+                          'latency_ms': (time.monotonic() - started) * 1000},
+                          OutcomeAcknowledgement)
         if outcome != 'success':
             invalidate()
             status = 503 if outcome == 'lease_expired' else 504 if outcome == 'timeout' else 502

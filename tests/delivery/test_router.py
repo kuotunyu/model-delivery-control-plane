@@ -42,6 +42,11 @@ class Network:
         self.bad_registry = False
         self.state_revision = 7
         self.admission_delay = 0
+        self.malformed_path = None
+        self.malformed_kind = 'stable'
+        self.malformed_value = None
+        self.event_kinds = {}
+        self.route_fetches = 0
 
     async def handle(self, request):
         assert request.headers['X-MDCP-Token'] == 'secret'
@@ -55,6 +60,7 @@ class Network:
                     CANDIDATE: CANDIDATE_MANIFEST,
                 }})
             if path == '/v1/route':
+                self.route_fetches += 1
                 await asyncio.sleep(self.route_delay)
                 return httpx.Response(200, json={
                     'revision': 7, 'phase': self.phase, 'stable': STABLE,
@@ -64,12 +70,20 @@ class Network:
                 })
             if path == '/v1/admissions':
                 self.admissions.append(payload)
+                self.event_kinds[payload['event_id']] = payload['kind']
                 await asyncio.sleep(self.admission_delay)
+                if self.malformed_path == path and payload['kind'] == self.malformed_kind:
+                    return httpx.Response(200, content=json.dumps(self.malformed_value))
                 return httpx.Response(409 if self.refuse else 200,
                                       json={'event_id': payload['event_id']})
             if path == '/v1/outcomes':
                 self.outcomes.append(payload)
-                return httpx.Response(503 if self.telemetry_fail else 200, json={})
+                if (self.malformed_path == path
+                        and self.event_kinds[payload['event_id']] == self.malformed_kind):
+                    return httpx.Response(200, content=json.dumps(self.malformed_value))
+                return httpx.Response(503 if self.telemetry_fail else 200,
+                                      json={'event_id': payload['event_id'],
+                                            'revision': 7, 'phase': self.phase})
         role = 'stable' if request.url.port == 55441 else 'candidate'
         self.received.append((role, payload))
         if role == 'candidate' and self.shadow_gate:
@@ -209,3 +223,30 @@ def test_router_rejects_non_loopback_token_destinations(url):
 
     with pytest.raises(ValueError):
         create_app('http://127.0.0.1:55440', url, 'http://127.0.0.1:55442', 'secret')
+
+
+@pytest.mark.parametrize('path', ['/v1/admissions', '/v1/outcomes'])
+@pytest.mark.parametrize('malformed', [[], None, {'event_id': 1}, {'event_id': 'other'}])
+@pytest.mark.parametrize('kind', ['stable', 'shadow'])
+def test_malformed_durable_ack_fails_closed_without_unhandled_task(
+        monkeypatch, path, malformed, kind):
+    network = Network('SHADOW' if kind == 'shadow' else 'PRODUCTION')
+    network.malformed_path = path
+    network.malformed_kind = kind
+    network.malformed_value = malformed
+    unhandled = []
+    with router_client(monkeypatch, network) as client:
+        async def capture_errors():
+            asyncio.get_running_loop().set_exception_handler(
+                lambda loop, context: unhandled.append(context))
+
+        client.portal.call(capture_errors)
+        response = client.post('/v1/predict', json=PAYLOAD)
+        assert response.status_code == (200 if kind == 'shadow' else 503)
+        client.portal.call(asyncio.sleep, 0.01)
+        assert client.get('/health/ready').status_code == 200
+        assert network.route_fetches == 2  # Bad acknowledgement invalidated the cached lease.
+        if path == '/v1/admissions':
+            assert not any(role == ('candidate' if kind == 'shadow' else 'stable')
+                           for role, _ in network.received)
+    assert unhandled == []
