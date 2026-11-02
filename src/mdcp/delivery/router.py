@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import ipaddress
 import os
 import time
 import uuid
@@ -45,6 +46,13 @@ def create_app(control_url: str, stable_url: str, candidate_url: str, token: str
         if (parsed.scheme != 'http' or not parsed.hostname or parsed.username or parsed.password
                 or parsed.query or parsed.fragment or parsed.path not in ('', '/')):
             raise ValueError('internal endpoints must be fixed HTTP origins')
+        if parsed.hostname != 'localhost':
+            try:
+                local = ipaddress.ip_address(parsed.hostname).is_loopback
+            except ValueError:
+                local = False
+            if not local:
+                raise ValueError('M1 internal endpoints must use loopback IPs or localhost')
     control_url = control_url.rstrip('/')
     endpoints = {'stable': stable_url.rstrip('/'), 'candidate': candidate_url.rstrip('/')}
     lease = None

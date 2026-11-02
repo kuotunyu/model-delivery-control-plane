@@ -47,7 +47,7 @@ class Network:
         assert request.headers['X-MDCP-Token'] == 'secret'
         path = request.url.path
         payload = json.loads(request.content) if request.content else None
-        if request.url.host == 'control':
+        if request.url.port == 55440:
             if path == '/v1/state':
                 return httpx.Response(200, json={'revision': self.state_revision, 'registry': {
                     STABLE: {**STABLE_MANIFEST, 'role': 'unknown' if self.bad_registry
@@ -70,8 +70,9 @@ class Network:
             if path == '/v1/outcomes':
                 self.outcomes.append(payload)
                 return httpx.Response(503 if self.telemetry_fail else 200, json={})
-        self.received.append((request.url.host, payload))
-        if request.url.host == 'candidate' and self.shadow_gate:
+        role = 'stable' if request.url.port == 55441 else 'candidate'
+        self.received.append((role, payload))
+        if role == 'candidate' and self.shadow_gate:
             await self.shadow_gate.wait()
         if self.backend_mode == 'timeout':
             raise httpx.ReadTimeout('timeout', request=request)
@@ -79,7 +80,7 @@ class Network:
             raise httpx.ConnectError('gone', request=request)
         if self.backend_mode == 'http_error':
             return httpx.Response(500)
-        release = STABLE if request.url.host == 'stable' else CANDIDATE
+        release = STABLE if role == 'stable' else CANDIDATE
         body = {'request_id': payload['request_id'], 'release_id': release, 'prediction': 12.5}
         return httpx.Response(200, json={**body, **(self.bad_response or {})})
 
@@ -90,8 +91,8 @@ def router_client(monkeypatch, network):
     original = httpx.AsyncClient
     monkeypatch.setattr(httpx, 'AsyncClient', lambda **kwargs: original(
         **{**kwargs, 'transport': httpx.MockTransport(network.handle)}))
-    return TestClient(create_app('http://control', 'http://stable',
-                                 'http://candidate', 'secret'))
+    return TestClient(create_app('http://127.0.0.1:55440', 'http://127.0.0.1:55441',
+                                 'http://127.0.0.1:55442', 'secret'))
 
 
 def test_router_public_prediction_has_actual_revision(monkeypatch):
@@ -199,3 +200,12 @@ def test_lease_expiry_after_admission_is_not_transport_failure(monkeypatch):
         assert client.post('/v1/predict', json=PAYLOAD).status_code == 503
         assert network.received == []
         assert network.outcomes[0]['outcome'] == 'lease_expired'
+
+
+@pytest.mark.parametrize('url', ['http://example.com', 'http://8.8.8.8',
+                                 'http://192.168.1.2', 'http://localhost.evil.com'])
+def test_router_rejects_non_loopback_token_destinations(url):
+    from mdcp.delivery.router import create_app
+
+    with pytest.raises(ValueError):
+        create_app('http://127.0.0.1:55440', url, 'http://127.0.0.1:55442', 'secret')
