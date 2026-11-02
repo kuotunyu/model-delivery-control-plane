@@ -289,9 +289,9 @@ def test_control_exchange_enforces_total_budget_before_dispatch(monkeypatch):
 def test_control_failure_log_is_safe_and_names_timing_layer(monkeypatch, caplog):
     network = Network()
     network.refuse = True
-    with caplog.at_level(logging.WARNING, logger='mdcp.delivery.router'):
-        with router_client(monkeypatch, network) as client:
-            assert client.post('/v1/predict', json=PAYLOAD).status_code == 503
+    with (caplog.at_level(logging.WARNING, logger='mdcp.delivery.router'),
+          router_client(monkeypatch, network) as client):
+        assert client.post('/v1/predict', json=PAYLOAD).status_code == 503
     records = [record for record in caplog.records
                if record.name == 'mdcp.delivery.router']
     assert len(records) == 1
@@ -308,9 +308,9 @@ def test_control_success_debug_logging_is_explicit_opt_in(monkeypatch, caplog, e
         monkeypatch.setenv('MDCP_DELIVERY_HTTP_DEBUG', '1')
     else:
         monkeypatch.delenv('MDCP_DELIVERY_HTTP_DEBUG', raising=False)
-    with caplog.at_level(logging.DEBUG, logger='mdcp.delivery.router'):
-        with router_client(monkeypatch, Network()) as client:
-            assert client.post('/v1/predict', json=PAYLOAD).status_code == 200
+    with (caplog.at_level(logging.DEBUG, logger='mdcp.delivery.router'),
+          router_client(monkeypatch, Network()) as client):
+        assert client.post('/v1/predict', json=PAYLOAD).status_code == 200
     records = [record for record in caplog.records
                if record.name == 'mdcp.delivery.router']
     assert len(records) == (4 if enabled else 0)
