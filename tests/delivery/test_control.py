@@ -243,6 +243,16 @@ def test_lease_expiry_is_incomplete_evidence_not_model_failure(lab):
     assert response.json()["evidence"]["verdict"] == "UNKNOWN"
 
 
+def test_outcome_ack_binds_event_without_polluting_deployment_state(lab):
+    client = lab
+    event = observe(client)
+    payload = {"event_id": event["event_id"], "outcome": "success", "latency_ms": 1}
+    response = client.post("/v1/outcomes", json=payload)
+    assert response.json()["event_id"] == event["event_id"]
+    assert "event_id" not in client.get("/v1/state").json()
+    assert client.post("/v1/outcomes", json=payload).json()["event_id"] == event["event_id"]
+
+
 def test_policy_change_cannot_reinterpret_durable_evidence(lab):
     from mdcp.delivery.control import create_app
 

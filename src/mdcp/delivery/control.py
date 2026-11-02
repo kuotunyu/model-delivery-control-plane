@@ -114,7 +114,7 @@ def create_app(
 
     @app.post("/v1/outcomes", dependencies=auth)
     def outcome(payload: Outcome):
-        return store.outcome(payload)
+        return {**store.outcome(payload), "event_id": payload.event_id}
 
     return app
 
