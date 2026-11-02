@@ -339,3 +339,50 @@ def test_promote_persists_fresh_pass_without_background_evaluator(lab_without_ev
     assert client.get("/v1/state").json()["evidence"] == promoted["evidence"]
     assert command(client, "rollback").status_code == 200
     assert client.post("/v1/commands", json=payload).json() == promoted
+
+
+def test_terminal_timestamp_is_durable_and_immutable_on_retry(lab):
+    client = lab
+    event = observe(client)
+    payload = {"event_id": event["event_id"], "outcome": "success", "latency_ms": 1}
+    assert client.post("/v1/outcomes", json=payload).status_code == 200
+    store = client.app.state.store
+    with store.connection() as conn:
+        original = conn.execute(
+            "SELECT admitted_at,terminal_at FROM admissions WHERE event_id=%s", (event["event_id"],)
+        ).fetchone()
+    assert original["terminal_at"] >= original["admitted_at"]
+    time.sleep(0.02)
+    assert client.post("/v1/outcomes", json=payload).status_code == 200
+    assert client.post("/v1/outcomes", json={**payload, "outcome": "timeout"}).status_code == 409
+    with store.connection() as conn:
+        retained = conn.execute(
+            "SELECT terminal_at FROM admissions WHERE event_id=%s", (event["event_id"],)
+        ).fetchone()["terminal_at"]
+    assert retained == original["terminal_at"]
+
+
+def test_rollback_evidence_drains_late_outcomes_without_new_transition(lab_without_evaluator):
+    client = lab_without_evaluator
+    first = observe(client)
+    second = {**first, "event_id": uuid.uuid4().hex}
+    assert client.post("/v1/admissions", json=second).status_code == 200
+    rolled_back = client.post(
+        "/v1/outcomes",
+        json={"event_id": first["event_id"], "outcome": "timeout", "latency_ms": 1000},
+    ).json()
+    assert rolled_back["phase"] == "ROLLED_BACK"
+    assert rolled_back["evidence"]["pending"] == 1
+    assert (
+        client.post(
+            "/v1/outcomes",
+            json={"event_id": second["event_id"], "outcome": "success", "latency_ms": 1},
+        ).status_code
+        == 200
+    )
+    drained = client.get("/v1/state").json()
+    assert drained["phase"] == "ROLLED_BACK"
+    assert drained["revision"] == rolled_back["revision"]
+    assert drained["evidence"]["pending"] == 0
+    assert drained["evidence"]["successes"] == 1
+    assert drained["evidence"]["failures"] == 1

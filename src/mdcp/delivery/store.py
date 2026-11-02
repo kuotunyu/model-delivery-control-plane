@@ -49,7 +49,7 @@ class Store:
                 CREATE TABLE IF NOT EXISTS admissions (
                 event_id text PRIMARY KEY, digest text NOT NULL, body jsonb NOT NULL,
                 observation_id text, admitted_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-                outcome jsonb);
+                outcome jsonb, terminal_at timestamptz);
                 CREATE INDEX IF NOT EXISTS admissions_observation_idx
                 ON admissions(observation_id) WHERE observation_id IS NOT NULL;
                 CREATE TABLE IF NOT EXISTS rejected_admissions (
@@ -324,7 +324,7 @@ class Store:
                     raise Conflict("terminal outcome is immutable")
                 return state
             conn.execute(
-                "UPDATE admissions SET outcome=%s WHERE event_id=%s",
+                "UPDATE admissions SET outcome=%s,terminal_at=clock_timestamp() WHERE event_id=%s",
                 (Jsonb(body), payload.event_id),
             )
             observing = (
@@ -335,8 +335,13 @@ class Store:
                 state["rollback_target"] is not None
                 and event["body"]["release_id"] == state["stable"]
             )
-            if (observing or promoted) and event["observation_id"] == state["observation_id"]:
+            current_observation = (
+                event["observation_id"] is not None
+                and event["observation_id"] == state["observation_id"]
+            )
+            if current_observation:
                 state["evidence"] = self.evidence(conn, state)
+            if (observing or promoted) and current_observation:
                 if payload.outcome == "lease_expired":
                     self.transition(conn, state, "PAUSED", "lease_expired")
                 elif payload.outcome != "success":
@@ -347,4 +352,6 @@ class Store:
                     self.transition(conn, state, "ROLLED_BACK", "candidate_failure")
                 else:
                     self.save(conn, state)
+            elif current_observation:
+                self.save(conn, state)
             return state
