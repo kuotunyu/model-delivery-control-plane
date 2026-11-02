@@ -1,0 +1,201 @@
+import asyncio
+import hashlib
+import json
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+ROOT = Path(__file__).resolve().parents[2]
+PAYLOAD = json.loads((ROOT / 'tests/fixtures/workload/single-row.json').read_text())
+TOKEN = {'X-MDCP-Token': 'secret'}
+
+
+def registered_manifest(role):
+    body = {'schema_version': 'mdcp.delivery-manifest.v1', 'evidence_class': 'synthetic_test',
+            'role': role, 'artifact_sha256': '1' * 64, 'request_schema_sha256': '2' * 64,
+            'source_sha256': '3' * 64}
+    identity = hashlib.sha256(json.dumps(body, sort_keys=True,
+                                       separators=(',', ':')).encode()).hexdigest()
+    return {**body, 'release_id': 'sha256:' + identity}
+
+
+STABLE_MANIFEST = registered_manifest('stable')
+CANDIDATE_MANIFEST = registered_manifest('candidate')
+STABLE = STABLE_MANIFEST['release_id']
+CANDIDATE = CANDIDATE_MANIFEST['release_id']
+
+
+class Network:
+    def __init__(self, phase='PRODUCTION'):
+        self.phase = phase
+        self.admissions = []
+        self.outcomes = []
+        self.received = []
+        self.refuse = False
+        self.telemetry_fail = False
+        self.backend_mode = 'success'
+        self.route_delay = 0
+        self.shadow_gate = None
+        self.bad_response = None
+        self.bad_registry = False
+        self.state_revision = 7
+        self.admission_delay = 0
+
+    async def handle(self, request):
+        assert request.headers['X-MDCP-Token'] == 'secret'
+        path = request.url.path
+        payload = json.loads(request.content) if request.content else None
+        if request.url.host == 'control':
+            if path == '/v1/state':
+                return httpx.Response(200, json={'revision': self.state_revision, 'registry': {
+                    STABLE: {**STABLE_MANIFEST, 'role': 'unknown' if self.bad_registry
+                             else 'stable'},
+                    CANDIDATE: CANDIDATE_MANIFEST,
+                }})
+            if path == '/v1/route':
+                await asyncio.sleep(self.route_delay)
+                return httpx.Response(200, json={
+                    'revision': 7, 'phase': self.phase, 'stable': STABLE,
+                    'candidate': CANDIDATE if self.phase != 'PRODUCTION' else None,
+                    'candidate_percent': 10 if self.phase == 'CANARY' else 0,
+                    'shadow': self.phase == 'SHADOW', 'lease_seconds': 2.0,
+                })
+            if path == '/v1/admissions':
+                self.admissions.append(payload)
+                await asyncio.sleep(self.admission_delay)
+                return httpx.Response(409 if self.refuse else 200,
+                                      json={'event_id': payload['event_id']})
+            if path == '/v1/outcomes':
+                self.outcomes.append(payload)
+                return httpx.Response(503 if self.telemetry_fail else 200, json={})
+        self.received.append((request.url.host, payload))
+        if request.url.host == 'candidate' and self.shadow_gate:
+            await self.shadow_gate.wait()
+        if self.backend_mode == 'timeout':
+            raise httpx.ReadTimeout('timeout', request=request)
+        if self.backend_mode == 'transport_error':
+            raise httpx.ConnectError('gone', request=request)
+        if self.backend_mode == 'http_error':
+            return httpx.Response(500)
+        release = STABLE if request.url.host == 'stable' else CANDIDATE
+        body = {'request_id': payload['request_id'], 'release_id': release, 'prediction': 12.5}
+        return httpx.Response(200, json={**body, **(self.bad_response or {})})
+
+
+def router_client(monkeypatch, network):
+    from mdcp.delivery.router import create_app
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(httpx, 'AsyncClient', lambda **kwargs: original(
+        **{**kwargs, 'transport': httpx.MockTransport(network.handle)}))
+    return TestClient(create_app('http://control', 'http://stable',
+                                 'http://candidate', 'secret'))
+
+
+def test_router_public_prediction_has_actual_revision(monkeypatch):
+    network = Network()
+    with router_client(monkeypatch, network) as client:
+        response = client.post('/v1/predict', json=PAYLOAD)
+        assert response.status_code == 200
+        assert response.json()['route_revision'] == 7
+        assert response.json()['release_id'] == STABLE
+        assert network.admissions[0]['event_id'] == network.outcomes[0]['event_id']
+
+
+def test_rejected_admission_prevents_backend_send(monkeypatch):
+    network = Network()
+    network.refuse = True
+    with router_client(monkeypatch, network) as client:
+        assert client.post('/v1/predict', json=PAYLOAD).status_code == 503
+        assert network.received == []
+
+
+@pytest.mark.parametrize('mode', ['timeout', 'transport_error', 'http_error'])
+def test_terminal_failure_is_reported_without_stable_retry(monkeypatch, mode):
+    network = Network('CANARY')
+    network.backend_mode = mode
+    # Independently checked SHA256('request-11') modulo 100 is 3.
+    with router_client(monkeypatch, network) as client:
+        response = client.post('/v1/predict', json={**PAYLOAD, 'request_id': 'request-11'})
+        assert response.status_code in (502, 504)
+        assert len(network.received) == 1
+        assert network.received[0][0] == 'candidate'
+        assert network.outcomes[0]['outcome'] == mode
+
+
+def test_expired_fetch_start_lease_never_dispatches(monkeypatch):
+    network = Network()
+    network.route_delay = 2.05
+    with router_client(monkeypatch, network) as client:
+        assert client.post('/v1/predict', json=PAYLOAD).status_code == 503
+        assert network.received == []
+
+
+def test_failed_terminal_telemetry_returns_unavailable(monkeypatch):
+    network = Network()
+    network.telemetry_fail = True
+    with router_client(monkeypatch, network) as client:
+        assert client.post('/v1/predict', json=PAYLOAD).status_code == 503
+        assert network.outcomes[0]['outcome'] == 'success'
+
+
+def test_shadow_saturation_does_not_wait_for_candidate(monkeypatch):
+    network = Network('SHADOW')
+    with router_client(monkeypatch, network) as client:
+        network.shadow_gate = asyncio.Event()
+        for index in range(12):
+            response = client.post('/v1/predict', json={**PAYLOAD, 'request_id': str(index)})
+            assert response.status_code == 200
+            assert response.json()['release_id'] == STABLE
+        assert any(event['kind'] == 'shadow_dropped' for event in network.admissions)
+        assert all(payload == {**PAYLOAD, 'request_id': payload['request_id']}
+                   for _, payload in network.received)
+        client.portal.call(network.shadow_gate.set)
+
+
+@pytest.mark.parametrize('bad_response', [
+    {'request_id': 'different'}, {'request_id': ' review-row-1 '},
+    {'release_id': CANDIDATE}, {'prediction': -1}, {'prediction': '12.5'}, {'extra': 1},
+])
+def test_backend_contract_failure_is_terminal(monkeypatch, bad_response):
+    network = Network()
+    network.bad_response = bad_response
+    with router_client(monkeypatch, network) as client:
+        assert client.post('/v1/predict', json=PAYLOAD).status_code == 502
+        assert network.outcomes[0]['outcome'] == 'invalid_response'
+
+
+def test_invalid_registry_prevents_token_forwarding(monkeypatch):
+    network = Network()
+    network.bad_registry = True
+    with router_client(monkeypatch, network) as client:
+        assert client.post('/v1/predict', json=PAYLOAD).status_code == 503
+        assert network.received == []
+
+
+def test_canary_bucket_selection_is_deterministic(monkeypatch):
+    network = Network('CANARY')
+    with router_client(monkeypatch, network) as client:
+        for request_id, release in [('request-11', CANDIDATE), ('request-0', STABLE),
+                                    ('request-11', CANDIDATE), ('request-18', CANDIDATE)]:
+            response = client.post('/v1/predict', json={**PAYLOAD, 'request_id': request_id})
+            assert response.json()['release_id'] == release
+
+
+def test_inconsistent_route_and_registry_snapshot_fail_closed(monkeypatch):
+    network = Network()
+    network.state_revision = 8
+    with router_client(monkeypatch, network) as client:
+        assert client.post('/v1/predict', json=PAYLOAD).status_code == 503
+        assert network.received == []
+
+
+def test_lease_expiry_after_admission_is_not_transport_failure(monkeypatch):
+    network = Network()
+    network.admission_delay = 2.05
+    with router_client(monkeypatch, network) as client:
+        assert client.post('/v1/predict', json=PAYLOAD).status_code == 503
+        assert network.received == []
+        assert network.outcomes[0]['outcome'] == 'lease_expired'
