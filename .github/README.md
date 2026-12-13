@@ -10,7 +10,16 @@ predictor。它示範 shadow、10% deterministic canary、明確升版、故障�
 模型是兩個小型合成測試 fixture。這個專案展示交付可靠性與證據管理，
 不把合成測試結果當成模型品質提升或正式環境部署成果。
 
-## 先看這三個入口
+## 先看兩種故障如何處理
+
+| [2026-11-03 本機演練](../docs/delivery/local-results.md) | 留下的證據 | 系統決定 |
+|---|---|---|
+| 注入候選服務逾時 | 客戶端收到 4 筆 HTTP 504，資料庫記錄 4 次逾時 | 自動回滾 |
+| 後端收到請求後，路由程序中斷 | 1 筆請求缺少最終結果，無法判定成敗 | 標記 `UNKNOWN`，暫停升版 |
+
+[交付演練](../docs/delivery/local-lab.md)涵蓋八個端到端案例。根目錄的 [README](../README.md) 保留較早的離線里程碑。下方 `reviewer-demo.py` 只核對三個離線案例，不會啟動交付服務。
+
+## 實作與操作指南
 
 - [實際驗證結果與失敗紀錄摘要](../docs/delivery/local-results.md)
 - [本機啟動、demo、停止與恢復操作](../docs/delivery/local-lab.md)
@@ -59,8 +68,9 @@ GitHub CI 不會啟動交付實驗的 PostgreSQL 或 E2E，因此不能拿遠端
 
 ## 在本機查看
 
-前置條件：Windows、Python 3.12／uv；執行交付 demo 另需 Docker Desktop Linux engine。
-從 repository 根目錄執行：
+在 Windows 準備 Python 3.12、uv 和 Git，使用保留完整歷史的 `git clone`。
+離線驗證會[核對歷史提交和證據檔](../scripts/verify-public-release.py#L338-L377)，
+下載 ZIP 或缺少這些提交的淺層複製無法通過。請在專案根目錄開啟 PowerShell。
 
 ```powershell
 $env:UV_PROJECT_ENVIRONMENT = Join-Path $env:LOCALAPPDATA 'mdcp-delivery-venv'
@@ -68,8 +78,13 @@ uv sync --frozen --group ml --python 3.12
 
 # 舊版離線證據的快速檢查，不啟動服務
 uv run --no-sync python scripts/reviewer-demo.py --repository-root .
+```
 
-# 沒有其他 active lab 時，執行本機真 HTTP／ONNX／PostgreSQL 端到端案例
+看到 `MDCP_REVIEWER_DEMO_PASS cases=3 repository_mutations=0` 即完成離線檢查。
+若要另跑八個交付案例，請啟動 Docker Desktop 的 Linux engine，確認沒有執行中的實驗，
+再沿用同一個 PowerShell 視窗執行下列指令。
+
+```powershell
 uv run --no-sync python scripts/delivery-lab.py demo
 uv run --no-sync python scripts/delivery-lab.py stop
 ```
