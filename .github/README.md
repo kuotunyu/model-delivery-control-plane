@@ -12,12 +12,16 @@ predictor。它示範 shadow、10% deterministic canary、明確升版、故障�
 
 ## 先看兩種故障如何處理
 
-| [2026-11-03 本機演練](../docs/delivery/local-results.md) | 留下的證據 | 系統決定 |
+| [2026-11-03 本機演練](../docs/delivery/local-results.md) | 本次實測紀錄 | 系統決定 |
 |---|---|---|
 | 注入候選服務逾時 | 客戶端收到 4 筆 HTTP 504，資料庫記錄 4 次逾時 | 自動回滾 |
 | 後端收到請求後，路由程序中斷 | 1 筆請求缺少最終結果，無法判定成敗 | 標記 `UNKNOWN`，暫停升版 |
 
-[交付演練](../docs/delivery/local-lab.md)涵蓋八個端到端案例。根目錄的 [README](../README.md) 保留較早的離線里程碑。下方 `reviewer-demo.py` 只核對三個離線案例，不會啟動交付服務。
+控制層收到本輪候選服務的[一筆逾時回報](../tests/delivery/test_control.py#L395-L418)就會回滾，即使其他請求還在處理中。若觀察期結束時仍有結果缺漏，且沒有已確認的失敗，系統會[暫停升版](../src/mdcp/delivery/store.py#L183-L217)。
+
+[交付演練](../docs/delivery/local-lab.md)涵蓋八個端到端案例。故障案例通過，表示系統按預期處理了故障。
+
+根目錄的 [README](../README.md) 保留較早的離線里程碑。下方 `reviewer-demo.py` 只核對三個離線案例，不會啟動交付服務。
 
 ## 實作與操作指南
 
@@ -117,3 +121,5 @@ offline milestone 的展示面；其中的 Designed only 與當時的 publicatio
 具體 workload 是合成 bike-demand regression fixture；沒有宣稱已完成 CV 或 LLM workload。
 
 程式碼採 [MIT License](../LICENSE)。第三方套件與其他材料保留各自授權。
+
+[回滾時間核對](../docs/delivery/rollback-timing.md) 說明第一筆失敗觸發回滾後，為何仍會看到其他逾時結果。
