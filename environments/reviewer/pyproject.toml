@@ -1,0 +1,37 @@
+[project]
+name = "mdcp-reviewer-environment"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+
+[dependency-groups]
+runtime = [
+  "cryptography==51.0.1",
+  "fastapi==0.168.3",
+  "httpx==0.28.1",
+  "psycopg[binary]==3.2.9",
+  "pydantic==2.11.7",
+  "pydantic-settings==2.10.1",
+  "rfc8785==0.1.4",
+  "uvicorn==0.35.0",
+]
+ml = [
+  "mlflow-skinny==3.3.2",
+  "numpy==2.2.6",
+  "onnx==1.24.0",
+  "onnxruntime==1.22.1",
+  "pandas==2.3.1",
+  "scikit-learn==1.7.1",
+  "skl2onnx==1.19.1",
+]
+observability = [
+  "prometheus-client==0.22.1",
+]
+dev = [
+  "hypothesis==6.138.2",
+  "pytest==9.2.0",
+  "pytest-asyncio==1.5.0",
+  "ruff==0.12.9",
+]
+
+[tool.uv]
+default-groups = ["runtime", "dev"]
