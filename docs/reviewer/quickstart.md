@@ -32,6 +32,8 @@ H2 execution、CV workload 或 LLM workload 已發生。
 
 第一次建立 dependency environment：
 
+根目錄只保留歷史環境供核對。若看到 uv 版本限制 <0，請在新的 PowerShell 視窗使用下方指定的 environments/reviewer，不要調降 uv 或移除限制。舊 predictor 映像也已限制建置。這些限制用於防止誤操作，無法攔截自行複製鎖檔或略過設定的指令。
+
 使用 uv 0.13.4 或更新版本。以下命令在同一個 PowerShell 工作階段執行。根目錄的 uv.lock 和 docker/predictor.Dockerfile 用於核對歷史指紋，仍有相依警示，請勿用來建立新環境。
 
 ```powershell

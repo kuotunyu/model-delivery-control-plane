@@ -105,7 +105,7 @@ function Invoke-CgroupResourceGate {
             ($observation | ConvertTo-Json -Depth 4 -Compress) + [Environment]::NewLine
         )
 
-        uv run python -m mdcp.feasibility.resource_probe `
+        uv run --locked --project environments/reviewer --group ml python -m mdcp.feasibility.resource_probe `
             --observation $observationPath `
             --reset-capability $resetPath `
             --candidate-identity $candidateId `
@@ -288,7 +288,7 @@ function Invoke-StackBudgetGate {
             $observationPath,
             ($observation | ConvertTo-Json -Depth 5) + [Environment]::NewLine
         )
-        uv run python -m mdcp.feasibility.stack_probe `
+        uv run --locked --project environments/reviewer --group ml python -m mdcp.feasibility.stack_probe `
             --observation $observationPath --out $resultPath
         if ($LASTEXITCODE -ne 0) { throw 'FEAS-STACK-FAIL' }
         "EVIDENCE_ID=stack-$runStamp/stack-budget.json"
@@ -304,21 +304,21 @@ function Invoke-AllGates {
     $cgroupPath = Get-LatestEvidencePath 'cgroup-*' 'cgroup-resource.json'
     Invoke-LoadHarnessGate
     $loadPath = Get-LatestEvidencePath 'load-*' 'load-harness.json'
-    uv run pytest tests/unit/common/test_canonical_vectors.py `
+    uv run --locked --project environments/reviewer --group ml pytest tests/unit/common/test_canonical_vectors.py `
         tests/feasibility/test_crypto_subprocess.py -q
     if ($LASTEXITCODE -ne 0) { throw 'FEAS-CRYPTO-FAIL' }
     Invoke-AtomicTransactionGate
     $atomicPath = Get-LatestEvidencePath 'atomic-*' 'atomic-transition.json'
     Invoke-StackBudgetGate
     $stackPath = Get-LatestEvidencePath 'stack-*' 'stack-budget.json'
-    uv run pytest tests/feasibility/test_github_research.py -q
+    uv run --locked --project environments/reviewer --group ml pytest tests/feasibility/test_github_research.py -q
     if ($LASTEXITCODE -ne 0) { throw 'FEAS-GITHUB-RESEARCH-FAIL' }
 
     $reportPath = Join-Path $PSScriptRoot '..\evidence\public\feasibility\wave0-report.json'
     $cryptoRoot = Join-Path $PSScriptRoot '..\tests\fixtures\crypto'
     $researchPath = Join-Path $PSScriptRoot `
         '..\docs\research\github-supply-chain-capability.md'
-    uv run python -m mdcp.feasibility.gate --assemble `
+    uv run --locked --project environments/reviewer --group ml python -m mdcp.feasibility.gate --assemble `
         --cgroup $cgroupPath `
         --load $loadPath `
         --crypto-root $cryptoRoot `
@@ -329,10 +329,19 @@ function Invoke-AllGates {
     if ($LASTEXITCODE -ne 0) { throw 'WAVE0-AGGREGATE-FAIL' }
 }
 
-switch ($Gate) {
-    'CgroupResource' { Invoke-CgroupResourceGate }
-    'LoadHarness' { Invoke-LoadHarnessGate }
-    'AtomicTransaction' { Invoke-AtomicTransactionGate }
-    'StackBudget' { Invoke-StackBudgetGate }
-    'All' { Invoke-AllGates }
+$previousPythonPath = $env:PYTHONPATH
+Push-Location -LiteralPath (Join-Path $PSScriptRoot '..')
+try {
+    $env:PYTHONPATH = (Resolve-Path ./src).Path
+    switch ($Gate) {
+        'CgroupResource' { Invoke-CgroupResourceGate }
+        'LoadHarness' { Invoke-LoadHarnessGate }
+        'AtomicTransaction' { Invoke-AtomicTransactionGate }
+        'StackBudget' { Invoke-StackBudgetGate }
+        'All' { Invoke-AllGates }
+    }
+}
+finally {
+    $env:PYTHONPATH = $previousPythonPath
+    Pop-Location
 }

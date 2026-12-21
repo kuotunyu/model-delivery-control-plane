@@ -11,11 +11,11 @@ quality, a production deployment, OCI provenance or Release-CI authority.
 From this repository, with Docker Desktop's Linux engine running:
 
 ```powershell
-$env:UV_PROJECT_ENVIRONMENT = Join-Path $env:LOCALAPPDATA 'mdcp-delivery-venv'
-uv sync --frozen --group ml --python 3.12
-uv run --no-sync python scripts/delivery-lab.py start
-uv run --no-sync python scripts/delivery-lab.py status
-uv run --no-sync python scripts/delivery-lab.py stop
+$env:PYTHONPATH = (Resolve-Path ./src).Path
+uv sync --project environments/reviewer --locked --group ml --python 3.12
+uv run --no-sync --project environments/reviewer python scripts/delivery-lab.py start
+uv run --no-sync --project environments/reviewer python scripts/delivery-lab.py status
+uv run --no-sync --project environments/reviewer python scripts/delivery-lab.py stop
 ```
 
 `start` creates a new schema by default. To recover an existing schema, pass its
@@ -27,8 +27,8 @@ rewriting previous evidence. Source identity changes when delivery modules chang
 Run the opt-in evidence-producing end-to-end cases **with no active lab**:
 
 ```powershell
-uv run --no-sync python scripts/delivery-lab.py demo
-uv run --no-sync python scripts/delivery-lab.py stop
+uv run --no-sync --project environments/reviewer python scripts/delivery-lab.py demo
+uv run --no-sync --project environments/reviewer python scripts/delivery-lab.py stop
 ```
 
 The demo starts isolated schemas and real local HTTP processes, and includes

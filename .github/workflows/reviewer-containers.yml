@@ -1,0 +1,52 @@
+name: Reviewer container checks
+on:
+  pull_request:
+    branches: [main]
+    paths: &inputs
+      - '.github/workflows/reviewer-containers.yml'
+      - 'docker/**'
+      - '.dockerignore'
+      - 'environments/reviewer/**'
+      - 'src/mdcp/**'
+      - 'configs/policy/**'
+      - 'tests/fixtures/artifacts/stable/**'
+  push:
+    branches: [main]
+    paths: *inputs
+
+permissions:
+  contents: read
+
+jobs:
+  containers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build and check both images with the synthetic fixture
+        run: |
+          set -euo pipefail
+          mkdir .release-model
+          cp tests/fixtures/artifacts/stable/{model.onnx,artifact-descriptor.json} .release-model/
+          for image in release validator; do
+            docker build -f "docker/$image.Dockerfile" -t "mdcp-$image:test" .
+            docker run --rm -e MDCP_ROUTE_REVISION=1 -e MDCP_RELEASE_ID="sha256:$(sha256sum .release-model/model.onnx | cut -d' ' -f1)" --network none --read-only --tmpfs /tmp \
+              --entrypoint /app/.venv/bin/python "mdcp-$image:test" \
+              -c 'import os, sys, hashlib, pathlib, mdcp.validator.cli, mdcp.predictor.app
+          assert os.getuid() == 10001
+          assert hashlib.sha256(pathlib.Path("uv.lock").read_bytes()).hexdigest() == sys.argv[1]' \
+              "$(sha256sum environments/reviewer/uv.lock | cut -d' ' -f1)"
+          done
+          docker run --rm --network none --entrypoint /app/.venv/bin/python mdcp-release:test \
+            -c 'import onnx; onnx.checker.check_model("/model/model.onnx")'
+      - name: Confirm the historical predictor cannot copy the root lock
+        run: |
+          set -euo pipefail
+          if docker build --progress=plain -f docker/predictor.Dockerfile . >"$RUNNER_TEMP/legacy.log" 2>&1; then
+            echo "Unexpected legacy build success"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/legacy.log"
+          grep -Ei '(uv.lock|pyproject.toml).*not found' "$RUNNER_TEMP/legacy.log"

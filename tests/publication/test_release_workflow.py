@@ -378,3 +378,34 @@ def test_portfolio_workflow_runs_only_the_read_only_local_gate() -> None:
         "uv run --no-sync --project environments/reviewer pytest -p no:cacheprovider -q\n",
     ):
         assert prohibited not in linux.casefold()
+
+
+def test_archived_environment_is_not_an_install_target() -> None:
+    import tomllib
+
+    root = REPOSITORY_ROOT
+    guard = tomllib.loads((root / "uv.toml").read_text(encoding="utf-8"))
+    assert guard["required-version"] == "<0"
+    ignore = (root / "docker/predictor.Dockerfile.dockerignore").read_text(encoding="utf-8")
+    assert [s for s in ignore.splitlines() if s and not s.startswith("#")] == ["**"]
+    for name in (
+        "README.md",
+        ".github/README.md",
+        "docs/delivery/local-lab.md",
+        "docs/reviewer/quickstart.md",
+        "docs/reviewer/wave1-fast-path.md",
+        ".github/workflows/release-ci.yml",
+        ".github/workflows/portfolio-ci.yml",
+        "scripts/release-ci-local.ps1",
+        "scripts/reviewer-fast-path.ps1",
+        "scripts/feasibility.ps1",
+    ):
+        lines = (root / name).read_text(encoding="utf-8").splitlines()
+        commands = [line for line in lines if re.search(r"\buv (run|sync|lock) ", line)]
+        assert commands, name
+        for command in commands:
+            assert "--project environments/reviewer" in command, (name, command)
+    for image in ("release", "validator"):
+        recipe = (root / f"docker/{image}.Dockerfile").read_text(encoding="utf-8")
+        assert "COPY environments/reviewer/pyproject.toml environments/reviewer/uv.lock" in recipe
+        assert "COPY pyproject.toml uv.lock" not in recipe
