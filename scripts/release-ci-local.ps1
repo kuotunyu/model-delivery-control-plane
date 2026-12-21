@@ -12,6 +12,7 @@ $workflowPath = Join-Path $repositoryRoot '.github\workflows\release-ci.yml'
 $lockPath = Join-Path $repositoryRoot 'constraints\github-actions.lock'
 $before = @(git -C $repositoryRoot status --porcelain=v1 --untracked-files=all)
 $previousLocation = Get-Location
+$previousPythonPath = $env:PYTHONPATH
 
 try {
     Set-Location -LiteralPath $repositoryRoot
@@ -44,12 +45,14 @@ try {
         throw 'release stages are missing or out of order'
     }
 
-    & uv run pytest tests/publication/test_release_workflow.py -q
+    $env:PYTHONPATH = Join-Path $repositoryRoot 'src'
+    & uv run --locked --project environments/reviewer --group ml pytest tests/publication/test_release_workflow.py -q
     if ($LASTEXITCODE -ne 0) {
         throw 'release workflow contract tests failed'
     }
 }
 finally {
+    $env:PYTHONPATH = $previousPythonPath
     Set-Location -LiteralPath $previousLocation
 }
 

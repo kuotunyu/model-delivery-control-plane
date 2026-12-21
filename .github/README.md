@@ -72,16 +72,18 @@ GitHub CI 不會啟動交付實驗的 PostgreSQL 或 E2E，因此不能拿遠端
 
 ## 在本機查看
 
+根目錄只保留歷史環境供核對。若看到 uv 版本限制 <0，請在新的 PowerShell 視窗使用下方指定的 environments/reviewer，不要調降 uv 或移除限制。舊 predictor 映像也已限制建置。這些限制用於防止誤操作，無法攔截自行複製鎖檔或略過設定的指令。
+
 在 Windows 準備 Python 3.12、uv 和 Git，使用保留完整歷史的 `git clone`。
 離線驗證會[核對歷史提交和證據檔](../scripts/verify-public-release.py#L338-L377)，
 下載 ZIP 或缺少這些提交的淺層複製無法通過。請在專案根目錄開啟 PowerShell。
 
 ```powershell
-$env:UV_PROJECT_ENVIRONMENT = Join-Path $env:LOCALAPPDATA 'mdcp-delivery-venv'
-uv sync --frozen --group ml --python 3.12
+$env:PYTHONPATH = (Resolve-Path ./src).Path
+uv sync --project environments/reviewer --locked --group ml --python 3.12
 
 # 舊版離線證據的快速檢查，不啟動服務
-uv run --no-sync python scripts/reviewer-demo.py --repository-root .
+uv run --no-sync --project environments/reviewer python scripts/reviewer-demo.py --repository-root .
 ```
 
 看到 `MDCP_REVIEWER_DEMO_PASS cases=3 repository_mutations=0` 即完成離線檢查。
@@ -89,8 +91,8 @@ uv run --no-sync python scripts/reviewer-demo.py --repository-root .
 再沿用同一個 PowerShell 視窗執行下列指令。
 
 ```powershell
-uv run --no-sync python scripts/delivery-lab.py demo
-uv run --no-sync python scripts/delivery-lab.py stop
+uv run --no-sync --project environments/reviewer python scripts/delivery-lab.py demo
+uv run --no-sync --project environments/reviewer python scripts/delivery-lab.py stop
 ```
 
 demo 包含刻意注入的故障，會建立專用容器與本機資料；停止時保留 volume 與紀錄。

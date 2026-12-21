@@ -4,9 +4,10 @@ This path uses only checked-in synthetic fixtures. It does not download UCI data
 an NVIDIA GPU, contact MLflow outside a temporary local test store, or mutate a remote registry.
 
 ```powershell
-uv sync --frozen --all-groups
-uv run pytest tests/unit/workload tests/unit/policy tests/unit/contracts tests/contract/workload tests/integration/test_training_reproducibility.py tests/integration/test_onnx_parity.py tests/integration/test_mlflow_lineage.py -q
-uv run python -m mdcp.workload.cli verify-fixtures --root tests/fixtures/artifacts
+$env:PYTHONPATH = (Resolve-Path ./src).Path
+uv sync --project environments/reviewer --locked --all-groups
+uv run --no-sync --project environments/reviewer pytest tests/unit/workload tests/unit/policy tests/unit/contracts tests/contract/workload tests/integration/test_training_reproducibility.py tests/integration/test_onnx_parity.py tests/integration/test_mlflow_lineage.py -q
+uv run --no-sync --project environments/reviewer python -m mdcp.workload.cli verify-fixtures --root tests/fixtures/artifacts
 ```
 
 Expected terminal evidence:

@@ -19,6 +19,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  PYTHONPATH: src
   IMAGE_REPOSITORY: ghcr.io/kuotunyu/model-delivery-control-plane
   MDCP_PYTHON_IMAGE: python:3.12.13-slim-bookworm@sha256:4766d8b510c428e595d74b9cc5bbb2fae8e26316fffb4adc89908d79aacd58a2
   POSTGRES_IMAGE: postgres:16.10-bookworm@sha256:38471f330eb885e04de130b768d6db4e10469e2311879c7e5c699f6d2d8a1c74
@@ -48,7 +49,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "${EXPECTED_COMMIT}"
           test "${GITHUB_SHA}" = "${EXPECTED_COMMIT}"
-          uv run python - <<'PY'
+          uv run --locked --project environments/reviewer --group ml python - <<'PY'
           import json
           import os
           from pathlib import Path
@@ -128,7 +129,7 @@ jobs:
           OCI_DIGEST: ${{ steps.build_push.outputs.digest }}
         run: |
           set -euo pipefail
-          uv run python - <<'PY'
+          uv run --locked --project environments/reviewer --group ml python - <<'PY'
           import json
           import os
           from pathlib import Path
@@ -178,7 +179,7 @@ jobs:
           gh attestation verify "${subject}" \
             --repo kuotunyu/model-delivery-control-plane --format json \
             > release-ci/attestation-verification.json
-          uv run python - <<'PY'
+          uv run --locked --project environments/reviewer --group ml python - <<'PY'
           from pathlib import Path
 
           from mdcp.validator.service import ValidationReceipt
@@ -194,7 +195,7 @@ jobs:
         id: seal
         run: |
           set -euo pipefail
-          uv run python - <<'PY'
+          uv run --locked --project environments/reviewer --group ml python - <<'PY'
           import json
           from pathlib import Path
 

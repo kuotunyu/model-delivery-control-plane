@@ -1,0 +1,3 @@
+# Archive guard: no uv version may install the historical root project.
+# Use uv sync --locked --group ml --project environments/reviewer instead.
+required-version = "<0"
