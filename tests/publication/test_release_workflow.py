@@ -44,6 +44,9 @@ concurrency:
   group: portfolio-ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  PYTHONPATH: src
+
 jobs:
   verify:
     runs-on: windows-2025
@@ -64,7 +67,7 @@ jobs:
       - name: Set up locked Python and uv
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
         with:
-          version: "0.11.18"
+          version: "0.13.4"
           python-version: "3.12"
           enable-cache: false
       - name: Install checksum-pinned Docker Compose config renderer
@@ -77,21 +80,21 @@ jobs:
           if ($actualSha256 -ne "51e1e61195f3616896265487ed64551095f3bd27ac7fbd5758d3538c3bfa1b19") { throw "DOCKER_COMPOSE_SHA256_MISMATCH" }
           if ((docker compose version --short).Trim() -ne "5.5.0") { throw "DOCKER_COMPOSE_VERSION_MISMATCH" }
       - name: Install locked dependencies
-        run: uv sync --frozen --group ml
+        run: uv sync --frozen --group ml --project environments/reviewer
       - name: Verify lock and static checks
         run: |
-          uv lock --check
-          uv run --no-sync ruff check src/mdcp tests scripts
-          uv run --no-sync ruff format --check scripts/verify-public-release.py """
+          uv lock --check --project environments/reviewer
+          uv run --no-sync --project environments/reviewer ruff check src/mdcp tests scripts
+          uv run --no-sync --project environments/reviewer ruff format --check scripts/verify-public-release.py """
     "tests/publication/test_public_release_surface.py "
     "tests/publication/test_release_workflow.py"
     """
       - name: Verify public evidence and deterministic demo
         run: |
-          uv run --no-sync python scripts/verify-public-release.py --repository-root .
-          uv run --no-sync python scripts/reviewer-demo.py --repository-root .
+          uv run --no-sync --project environments/reviewer python scripts/verify-public-release.py --repository-root .
+          uv run --no-sync --project environments/reviewer python scripts/reviewer-demo.py --repository-root .
       - name: Run complete test suite
-        run: uv run --no-sync pytest -p no:cacheprovider -q
+        run: uv run --no-sync --project environments/reviewer pytest -p no:cacheprovider -q
       - name: Reject tracked-file mutation
         run: git diff --exit-code
 
@@ -108,19 +111,19 @@ jobs:
       - name: Set up locked Python and uv
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
         with:
-          version: "0.11.18"
+          version: "0.13.4"
           python-version: "3.12"
           enable-cache: false
       - name: Install locked dependencies
-        run: uv sync --frozen --group ml
+        run: uv sync --frozen --group ml --project environments/reviewer
       - name: Verify lock
-        run: uv lock --check
+        run: uv lock --check --project environments/reviewer
       - name: Verify public evidence and deterministic demo
         run: |
-          uv run --no-sync python scripts/verify-public-release.py --repository-root .
-          uv run --no-sync python scripts/reviewer-demo.py --repository-root .
+          uv run --no-sync --project environments/reviewer python scripts/verify-public-release.py --repository-root .
+          uv run --no-sync --project environments/reviewer python scripts/reviewer-demo.py --repository-root .
       - name: Run bounded Linux publication smoke
-        run: uv run --no-sync pytest -p no:cacheprovider -q tests/publication/test_public_release_surface.py tests/publication/test_release_workflow.py
+        run: uv run --no-sync --project environments/reviewer pytest -p no:cacheprovider -q tests/publication/test_public_release_surface.py tests/publication/test_release_workflow.py
       - name: Reject tracked-file mutation
         run: git diff --exit-code
 """
@@ -295,7 +298,7 @@ def test_portfolio_workflow_pins_setup_and_checks_out_complete_history() -> None
     )
     assert re.search(
         r"uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d\n"
-        r'        with:\n          version: "0\.11\.18"\n'
+        r'        with:\n          version: "0\.13\.4"\n'
         r'          python-version: "3\.12"\n          enable-cache: false',
         workflow,
     )
@@ -311,16 +314,16 @@ def test_portfolio_workflow_runs_only_the_read_only_local_gate() -> None:
     workflow = _portfolio_workflow()
 
     for command in (
-        "uv sync --frozen --group ml",
-        "uv lock --check",
-        "uv run --no-sync ruff check src/mdcp tests scripts",
-        "uv run --no-sync ruff format --check scripts/verify-public-release.py "
+        "uv sync --frozen --group ml --project environments/reviewer",
+        "uv lock --check --project environments/reviewer",
+        "uv run --no-sync --project environments/reviewer ruff check src/mdcp tests scripts",
+        "uv run --no-sync --project environments/reviewer ruff format --check scripts/verify-public-release.py "
         "tests/publication/test_public_release_surface.py "
         "tests/publication/test_release_workflow.py",
-        "uv run --no-sync python scripts/verify-public-release.py --repository-root .",
-        "uv run --no-sync python scripts/reviewer-demo.py --repository-root .",
-        "uv run --no-sync pytest -p no:cacheprovider -q",
-        "uv run --no-sync pytest -p no:cacheprovider -q "
+        "uv run --no-sync --project environments/reviewer python scripts/verify-public-release.py --repository-root .",
+        "uv run --no-sync --project environments/reviewer python scripts/reviewer-demo.py --repository-root .",
+        "uv run --no-sync --project environments/reviewer pytest -p no:cacheprovider -q",
+        "uv run --no-sync --project environments/reviewer pytest -p no:cacheprovider -q "
         "tests/publication/test_public_release_surface.py "
         "tests/publication/test_release_workflow.py",
         "git diff --exit-code",
@@ -358,7 +361,7 @@ def test_portfolio_workflow_runs_only_the_read_only_local_gate() -> None:
     _, linux = workflow.split("  linux_read_only_smoke:\n", maxsplit=1)
     assert "Linux read-only smoke (not portability proof)" in linux
     assert (
-        "uv run --no-sync pytest -p no:cacheprovider -q "
+        "uv run --no-sync --project environments/reviewer pytest -p no:cacheprovider -q "
         "tests/publication/test_public_release_surface.py "
         "tests/publication/test_release_workflow.py"
     ) in linux
@@ -372,6 +375,6 @@ def test_portfolio_workflow_runs_only_the_read_only_local_gate() -> None:
         "packages",
         "pytest -k",
         "--ignore",
-        "uv run --no-sync pytest -p no:cacheprovider -q\n",
+        "uv run --no-sync --project environments/reviewer pytest -p no:cacheprovider -q\n",
     ):
         assert prohibited not in linux.casefold()

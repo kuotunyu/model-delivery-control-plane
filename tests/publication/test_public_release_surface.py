@@ -663,10 +663,13 @@ def test_readme_heading_order_and_reviewer_setup_are_stable() -> None:
     assert tuple(readme.index(heading) for heading in headings) == tuple(
         sorted(readme.index(heading) for heading in headings)
     )
-    assert "uv sync --frozen --group ml" in readme
-    assert "uv sync --frozen --group ml" in quickstart
+    assert "uv sync --frozen --group ml --project environments/reviewer" in readme
+    assert "uv sync --frozen --group ml --project environments/reviewer" in quickstart
     assert "pwsh ./scripts/reviewer-fast-path.ps1" in quickstart
-    assert "uv run --no-sync python scripts/verify-public-release.py" in quickstart
+    assert (
+        "uv run --no-sync --project environments/reviewer python scripts/verify-public-release.py"
+        in quickstart
+    )
 
 
 def _assert_readme_role_evidence_contract(readme: str) -> None:
@@ -762,7 +765,10 @@ def test_role_evidence_contract_rejects_unapproved_public_copy_mutations(
 def test_reviewer_demo_command_and_claim_ceiling_are_documented() -> None:
     readme = (REPOSITORY_ROOT / "README.md").read_text(encoding="utf-8")
     quickstart = (REPOSITORY_ROOT / "docs/reviewer/quickstart.md").read_text(encoding="utf-8")
-    command = "uv run --no-sync python scripts/reviewer-demo.py --repository-root ."
+    command = (
+        "uv run --no-sync --project environments/reviewer "
+        "python scripts/reviewer-demo.py --repository-root ."
+    )
 
     for document in (readme, quickstart):
         assert command in document
@@ -819,9 +825,16 @@ def test_fast_path_is_fail_fast_offline_and_matches_the_documented_selector() ->
 
     assert "Set-StrictMode -Version Latest" in script
     assert "$ErrorActionPreference = 'Stop'" in script
-    assert "uv run --no-sync python scripts/verify-public-release.py" in script
-    assert "uv run --no-sync python scripts/reviewer-demo.py" in script
-    assert "uv run --no-sync pytest -p no:cacheprovider -q" in script
+    assert (
+        "uv run --no-sync --project environments/reviewer python scripts/verify-public-release.py"
+        in script
+    )
+    assert (
+        "uv run --no-sync --project environments/reviewer python scripts/reviewer-demo.py" in script
+    )
+    assert (
+        "uv run --no-sync --project environments/reviewer pytest -p no:cacheprovider -q" in script
+    )
     assert script.index("verify-public-release.py") < script.index("pytest -p no:cacheprovider")
     assert script.index("verify-public-release.py") < script.index("reviewer-demo.py")
     assert script.index("reviewer-demo.py") < script.index("pytest -p no:cacheprovider")
@@ -914,9 +927,11 @@ Write-Output "BYTECODE_RESTORED=$bytecodeRestored"
     assert "ERROR=reviewer fast path changed repository state" in output
     assert f"UV_CALLS={failing_call}" in output
     expected_arguments = (
-        "run --no-sync python scripts/verify-public-release.py --repository-root .",
-        "run --no-sync python scripts/reviewer-demo.py --repository-root .",
-        "run --no-sync pytest -p no:cacheprovider -q "
+        "run --no-sync --project environments/reviewer "
+        "python scripts/verify-public-release.py --repository-root .",
+        "run --no-sync --project environments/reviewer "
+        "python scripts/reviewer-demo.py --repository-root .",
+        "run --no-sync --project environments/reviewer pytest -p no:cacheprovider -q "
         "tests/publication/test_public_release_surface.py "
         "tests/publication/test_release_workflow.py "
         "tests/contract/workload/test_serving_identity_isolation.py "
@@ -991,9 +1006,11 @@ Write-Output "BYTECODE_RESTORED=$bytecodeRestored"
     output = completed.stdout.decode("utf-8", errors="strict")
 
     expected_arguments = (
-        "run --no-sync python scripts/verify-public-release.py --repository-root .",
-        "run --no-sync python scripts/reviewer-demo.py --repository-root .",
-        "run --no-sync pytest -p no:cacheprovider -q "
+        "run --no-sync --project environments/reviewer "
+        "python scripts/verify-public-release.py --repository-root .",
+        "run --no-sync --project environments/reviewer "
+        "python scripts/reviewer-demo.py --repository-root .",
+        "run --no-sync --project environments/reviewer pytest -p no:cacheprovider -q "
         "tests/publication/test_public_release_surface.py "
         "tests/publication/test_release_workflow.py "
         "tests/contract/workload/test_serving_identity_isolation.py "

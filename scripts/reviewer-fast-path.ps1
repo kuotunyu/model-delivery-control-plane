@@ -5,28 +5,30 @@ $repositoryRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Pat
 $before = @(git -C $repositoryRoot status --porcelain=v1 --untracked-files=all)
 if ($LASTEXITCODE -ne 0) { throw 'unable to inspect repository state' }
 $previousLocation = Get-Location
+$previousPythonPath = $env:PYTHONPATH
 $previousBytecode = $env:PYTHONDONTWRITEBYTECODE
 $commandFailure = $null
 $stateFailure = $null
 
 try {
     Set-Location -LiteralPath $repositoryRoot
+    $env:PYTHONPATH = Join-Path $repositoryRoot 'src'
     $env:PYTHONDONTWRITEBYTECODE = '1'
 
-    & uv run --no-sync python scripts/verify-public-release.py --repository-root .
+    & uv run --no-sync --project environments/reviewer python scripts/verify-public-release.py --repository-root .
     if ($LASTEXITCODE -ne 0) {
         $commandFailure = 'public release verifier failed'
     }
 
     if ($null -eq $commandFailure) {
-        & uv run --no-sync python scripts/reviewer-demo.py --repository-root .
+        & uv run --no-sync --project environments/reviewer python scripts/reviewer-demo.py --repository-root .
         if ($LASTEXITCODE -ne 0) {
             $commandFailure = 'reviewer demo failed'
         }
     }
 
     if ($null -eq $commandFailure) {
-        & uv run --no-sync pytest -p no:cacheprovider -q `
+        & uv run --no-sync --project environments/reviewer pytest -p no:cacheprovider -q `
             tests/publication/test_public_release_surface.py `
             tests/publication/test_release_workflow.py `
             tests/contract/workload/test_serving_identity_isolation.py `
@@ -43,6 +45,7 @@ catch {
     $commandFailure = 'reviewer fast path command failed'
 }
 finally {
+    $env:PYTHONPATH = $previousPythonPath
     if ($null -eq $previousBytecode) {
         Remove-Item Env:PYTHONDONTWRITEBYTECODE -ErrorAction SilentlyContinue
     }

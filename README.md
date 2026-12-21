@@ -78,16 +78,19 @@ Release CI: manual design surface only; not dispatched and not evidence of a rel
 
 初次建立 dependency environment（若本機沒有 cached packages，這一步可能使用 network）：
 
+使用 uv 0.13.4 或更新版本。以下命令在同一個 PowerShell 工作階段執行。根目錄的 uv.lock 和 docker/predictor.Dockerfile 用於核對歷史指紋，仍有相依警示，請勿用來建立新環境。
+
 ```powershell
-uv sync --frozen --group ml
+$env:PYTHONPATH = (Resolve-Path ./src).Path
+uv sync --frozen --group ml --project environments/reviewer
 ```
 
 ### 2 分鐘 fail-closed demo
 
-從 repository root 執行 shell-neutral proof：
+從 repository root 執行 proof：
 
 ```text
-uv run --no-sync python scripts/reviewer-demo.py --repository-root .
+uv run --no-sync --project environments/reviewer python scripts/reviewer-demo.py --repository-root .
 ```
 
 `MDCP_DEMO_PASS case=baseline` 表示 baseline local evidence 通過；

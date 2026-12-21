@@ -9,8 +9,8 @@ RUN groupadd --gid 10001 mdcp \
     && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /nonexistent mdcp
 
 WORKDIR /app
-COPY pyproject.toml uv.lock ./
-RUN python -m pip install --no-cache-dir uv==0.8.13 \
+COPY environments/reviewer/pyproject.toml environments/reviewer/uv.lock ./
+RUN python -m pip install --no-cache-dir uv==0.13.4 \
     && uv sync --frozen --no-dev --group runtime --group ml
 COPY configs/policy ./configs/policy
 COPY src ./src

@@ -32,8 +32,11 @@ H2 execution、CV workload 或 LLM workload 已發生。
 
 第一次建立 dependency environment：
 
+使用 uv 0.13.4 或更新版本。以下命令在同一個 PowerShell 工作階段執行。根目錄的 uv.lock 和 docker/predictor.Dockerfile 用於核對歷史指紋，仍有相依警示，請勿用來建立新環境。
+
 ```powershell
-uv sync --frozen --group ml
+$env:PYTHONPATH = (Resolve-Path ./src).Path
+uv sync --frozen --group ml --project environments/reviewer
 ```
 
 若 packages 尚未在本機 cache，這個 setup step 可能使用 network；它不計入 warm verification
@@ -41,10 +44,10 @@ uv sync --frozen --group ml
 
 ## 2 分鐘 fail-closed demo
 
-從 repository root 執行這個 shell-neutral proof：
+從 repository root 執行這個 proof：
 
 ```text
-uv run --no-sync python scripts/reviewer-demo.py --repository-root .
+uv run --no-sync --project environments/reviewer python scripts/reviewer-demo.py --repository-root .
 ```
 
 預期輸出固定為：
@@ -76,9 +79,9 @@ topology，再執行 curated publication/contract/process/security tests；任�
 沒有 PowerShell 時，可從 repository root 執行相同的 shell-neutral commands：
 
 ```text
-uv run --no-sync python scripts/verify-public-release.py --repository-root .
-uv run --no-sync python scripts/reviewer-demo.py --repository-root .
-uv run --no-sync pytest -p no:cacheprovider -q tests/publication/test_public_release_surface.py tests/publication/test_release_workflow.py tests/contract/workload/test_serving_identity_isolation.py tests/contract/workload/test_serving_identity_v2.py tests/unit/temporal/test_formal_worker_protocol.py tests/integration/temporal/test_formal_worker_process.py tests/security/temporal/test_public_evidence_boundary.py
+uv run --no-sync --project environments/reviewer python scripts/verify-public-release.py --repository-root .
+uv run --no-sync --project environments/reviewer python scripts/reviewer-demo.py --repository-root .
+uv run --no-sync --project environments/reviewer pytest -p no:cacheprovider -q tests/publication/test_public_release_surface.py tests/publication/test_release_workflow.py tests/contract/workload/test_serving_identity_isolation.py tests/contract/workload/test_serving_identity_v2.py tests/unit/temporal/test_formal_worker_protocol.py tests/integration/temporal/test_formal_worker_process.py tests/security/temporal/test_public_evidence_boundary.py
 ```
 
 Fast path 預期看到：
@@ -91,7 +94,7 @@ PUBLIC_RELEASE_FAST_PATH_PASS evidence_class=local_portfolio mutations=0
 ## Level 2：Full test path
 
 ```text
-uv run pytest -q
+uv run --no-sync --project environments/reviewer pytest -q
 ```
 
 Technical closure 的 historical measurement 是 `1546 passed, 7 skipped in 681.43s`。它只提供
